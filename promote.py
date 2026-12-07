@@ -21,7 +21,17 @@ def main(delivery):
     key=Ed25519PublicKey.from_public_bytes(bytes.fromhex((ROOT/"public-key.hex").read_text().strip()))
     p=manifest(delivery/"channel.json",key);v=p["version"];lane=p["channel"];package=delivery/f"RELAY-{v}-windows-x64.msi"
     if package.stat().st_size!=p["size"] or hashlib.file_digest(package.open("rb"),"sha256").hexdigest()!=p["sha256"]:raise ValueError("Package digest mismatch")
-    if (delivery/(package.name+".sig")).read_text().strip()!=p["signature"] or (delivery/"SHA256SUMS.txt").read_text().strip()!=f'{p["sha256"]}  {package.name}':raise ValueError("Detached verification files differ")
+    checksums = [f'{p["sha256"]}  {package.name}']
+    extras = []
+    if "setup_sha256" in p:
+        setup = delivery / f"RELAY-{v}-Setup.exe"
+        with setup.open("rb") as source:
+            digest = hashlib.file_digest(source, "sha256").hexdigest()
+        if digest != p["setup_sha256"] or setup.stat().st_size != p["setup_size"]:
+            raise ValueError("Setup executable differs from the signed manifest")
+        checksums.append(f"{digest}  {setup.name}")
+        extras.append(setup)
+    if (delivery/(package.name+".sig")).read_text().strip()!=p["signature"] or (delivery/"SHA256SUMS.txt").read_text().splitlines()!=checksums:raise ValueError("Detached verification files differ")
     tag="v"+v;feed="feed-"+lane
     with tempfile.TemporaryDirectory() as d:
         tmp=Path(d);notes=tmp/"notes.md";notes.write_text(p["notes"],encoding="utf-8")
@@ -36,7 +46,7 @@ def main(delivery):
             gh("download",tag,"--pattern","channel.json","--dir",existing)
             if manifest(existing/"channel.json",key)!=p:raise ValueError("Version already exists with different contents")
         else:
-            args=["create",tag,package,delivery/"channel.json",delivery/(package.name+".sig"),delivery/"SHA256SUMS.txt","--title","RELAY "+v,"--notes-file",notes]
+            args=["create",tag,package,*extras,delivery/"channel.json",delivery/(package.name+".sig"),delivery/"SHA256SUMS.txt","--title","RELAY "+v,"--notes-file",notes]
             if lane!="stable":args+=["--prerelease","--latest=false"]
             gh(*args)
         if feed in tags:gh("upload",feed,delivery/"channel.json","--clobber")
