@@ -1,0 +1,32 @@
+name: Publish signed packages
+on:
+  push:
+    branches: ['delivery/**']
+permissions:
+  contents: write
+concurrency:
+  group: relay-publish
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          path: publisher
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          path: handoff
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install cryptography==46.0.5
+      - run: python publisher/promote.py handoff/incoming
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - name: Remove completed delivery branch
+        run: gh api -X DELETE "repos/$GITHUB_REPOSITORY/git/refs/heads/$GITHUB_REF_NAME"
+        env:
+          GH_TOKEN: ${{ github.token }}
